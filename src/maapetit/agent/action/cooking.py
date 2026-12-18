@@ -67,7 +67,7 @@ ROUND_CLEAR_TIMEOUT_SEC = 22.0
 START_UI_WAIT_TIMEOUT_SEC = 3.0
 SKIP_COOLDOWN_SEC = 0.18
 REWARD_COOLDOWN_SEC = 0.40
-STAGE2_COOLDOWN_SEC = 0.06
+STAGE2_COOLDOWN_SEC = 0.24
 RESULT_REVEAL_TIMEOUT_SEC = 1.0
 MIRACLE_FEAST_PAUSE_SEC = 1.5
 QUANTITY_MAX_PLUS_CLICKS = 6
@@ -99,13 +99,27 @@ BACKPACK_POLL_SEC = 0.25
 BACKPACK_WATCH_SEC = 2.0
 
 
-def _backpack_full(runtime: Runtime, frame: Frame) -> bool:
+def _cook_toast_text(runtime: Runtime, frame: Frame) -> str:
     hits = runtime.ocr(roi=BACKPACK_TOAST_ROI, frame=frame)
-    text = "".join("".join(hit.text for hit in hits).split()).casefold()
+    return "".join("".join(hit.text for hit in hits).split()).casefold()
+
+
+def _backpack_full_text(text: str) -> bool:
     return any(phrase in text for phrase in (
         "背包已满", "背包已滿", "请先清理背包", "請先清理背包",
         "inventoryisfull", "backpackisfull", "inventoryfull", "backpackfull",
     ))
+
+
+def _backpack_full(runtime: Runtime, frame: Frame) -> bool:
+    return _backpack_full_text(_cook_toast_text(runtime, frame))
+
+
+def _cook_result_toast(text: str) -> bool:
+    """A dish/proficiency toast after returning to the menu confirms the round even if the reward page was clicked through."""
+    if not any(ch.isalpha() for ch in text):
+        return False
+    return not any(word in text for word in ("背包", "backpack", "inventory"))
 
 
 @dataclass(frozen=True)
@@ -648,7 +662,8 @@ def run_auto_cook_loop(
             returned = btn is not None and left_main_screen
             check_due = now >= next_backpack_check and now - click_started <= BACKPACK_WATCH_SEC
             if not reward_seen and (returned or check_due):
-                full = _backpack_full(runtime, frame)
+                toast_text = _cook_toast_text(runtime, frame)
+                full = _backpack_full_text(toast_text)
                 if runtime.stopped:
                     break
                 next_backpack_check = now + BACKPACK_POLL_SEC
@@ -657,6 +672,8 @@ def run_auto_cook_loop(
                     runtime.log(f"背包已满，请先清理背包。自动做菜已停止（已完成 {rounds} 轮，本轮未计入）。")
                     aborted = True
                     break
+                if returned and _cook_result_toast(toast_text):
+                    reward_seen = True
 
             if returned:
                 if reward_seen:
